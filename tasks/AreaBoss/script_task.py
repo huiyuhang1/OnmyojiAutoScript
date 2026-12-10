@@ -2,6 +2,7 @@
 # @author runhey
 # github https://github.com/runhey
 import time
+from datetime import datetime
 
 import cv2
 import numpy as np
@@ -44,6 +45,13 @@ class ScriptTask(Battle, GeneralBattle, GameUi, SwitchSoul, AreaBossAssets):
         运行脚本
         :return:
         """
+        now = datetime.now()
+        if 0 <= now.hour < 6:
+            target = now.replace(hour=6, minute=0, second=0, microsecond=0)
+            logger.info(f"AreaBoss is closed during 00:00-06:00, delay to {target}")
+            self.set_next_run(task='AreaBoss', target=target, server=False)
+            raise TaskEnd
+
         # 直接手动关闭这个锁定阵容的设置
         self.config.area_boss.general_battle.lock_team_enable = False
         con = self.config.area_boss.boss
