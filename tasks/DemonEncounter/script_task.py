@@ -301,8 +301,10 @@ class ScriptTask(GameUi, GeneralBattle, DemonEncounterAssets, SwitchSoul):
         # 集结等待界面即可切换预设，不能等到准备倒计时才开始切换。
         preset_switched = False
         battle_config = config.model_copy(update={'preset_enable': False})
-        original_timer = self.device.stuck_timer_long
-        self.device.stuck_timer_long = Timer(480, count=480).start()
+        has_stuck_timer = hasattr(self.device, 'stuck_timer_long')
+        original_timer = getattr(self.device, 'stuck_timer_long', None)
+        if has_stuck_timer:
+            self.device.stuck_timer_long = Timer(480, count=480).start()
         try:
             while True:
                 self.screenshot()
@@ -317,9 +319,12 @@ class ScriptTask(GameUi, GeneralBattle, DemonEncounterAssets, SwitchSoul):
                     logger.info('Boss Gathering...')
                     sleep(0.5)
                     continue
-                if (self.is_in_real_battle(False)
-                        or any(self.appear(target) for target in
-                               (self.I_DE_WIN, self.I_WIN, self.I_FALSE, self.I_REWARD))):
+                # 没赶上准备按钮(如自动准备)或奖励延迟弹出时直接走结算等待，避免重走战前准备流程
+                if any(self.appear(target) for target in
+                       (self.I_DE_WIN, self.I_WIN, self.I_FALSE, self.I_REWARD)):
+                    self.battle_wait(random_click_swipt_enable=False)
+                    continue
+                if self.is_in_real_battle(False):
                     self.run_general_battle(config=battle_config)
                     continue
                 if self.appear(self.I_PREPARE_HIGHLIGHT):
@@ -331,7 +336,8 @@ class ScriptTask(GameUi, GeneralBattle, DemonEncounterAssets, SwitchSoul):
                     logger.info('Boss battle failed, waiting for preparation...')
                 sleep(0.5)
         finally:
-            self.device.stuck_timer_long = original_timer
+            if has_stuck_timer:
+                self.device.stuck_timer_long = original_timer
 
     def execute_lantern(self):
         """
@@ -448,27 +454,43 @@ class ScriptTask(GameUi, GeneralBattle, DemonEncounterAssets, SwitchSoul):
 
     def _box(self, target_click):
         box_buy_config = self.config.demon_encounter.box_buy_config
+        if not self.ui_click(target_click, stop=self.I_JADE_50, interval=2, timeout=15):
+            logger.warning('Box did not open, skip it')
+            return
+        timer = Timer(20).start()
+        pay_timer = Timer(4)
+        pay_count, bought = 0, False
         while 1:
             self.screenshot()
+            if timer.reached():
+                raise GameStuckError('Box can not be closed')
+            # 获得奖励的弹窗里有同样的蓝票/体力图标，要先关掉弹窗，否则会被当成还没购买
+            if self.appear(self.I_UI_REWARD, threshold=0.6):
+                self.ui_reward_appear_click()
+                bought = True
+                continue
             if self.appear(self.I_JADE_50):
+                item = None
+                if self.appear(self.I_MYSTERY_AMULET):
+                    # 默认购买蓝票
+                    item = 'a mystery amulet'
+                elif box_buy_config.box_buy_sushi and self.appear(self.I_SUSHI):
+                    # 可选购买体力
+                    item = 'one hundred sushi'
+                if item and not bought and pay_count < 3:
+                    if self.click(self.I_JADE_50, interval=3):
+                        logger.info(f'Buy {item} for 50 jade')
+                        pay_count += 1
+                        pay_timer.reset()
+                    continue
+                # 不需要购买，点别处收起宝箱
+                self.appear_then_click(self.I_DE_FIND, interval=2.5)
+                continue
+            # 付款后奖励弹窗可能晚一点出现
+            if pay_count and not bought and not pay_timer.reached():
+                continue
+            if self.appear(self.I_DE_LOCATION):
                 break
-            if self.click(target_click, interval=1):
-                continue
-        while 1:
-            self.screenshot()
-            if not self.appear(self.I_MYSTERY_AMULET) and not (box_buy_config.box_buy_sushi and self.appear(self.I_SUSHI)):
-                if self.appear_then_click(self.I_DE_FIND, interval=2.5):
-                    break
-            # 默认购买蓝票
-            if self.appear(self.I_MYSTERY_AMULET):
-                logger.info('Buy a mystery amulet for 50 jade')
-                self.click(self.I_JADE_50)
-                continue
-            # 可选购买体力
-            if box_buy_config.box_buy_sushi and self.appear(self.I_SUSHI):
-                logger.info('Buy one hundred sushi for 50 jade')
-                self.click(self.I_JADE_50)
-                continue
 
     def _mail(self, target_click):
         # 答题

@@ -94,6 +94,7 @@ def test_boss_retries_keep_preset_and_take_over_started_battle(monkeypatch, scen
     task.is_in_real_battle = lambda _: task.scene == 'battle'
     config = GeneralBattleConfig(preset_enable=True, preset_group=7, preset_team=1)
     calls = []
+    waits = []
     switches = []
     def switch_boss_preset(selected_config):
         assert task.scene == 'gather'
@@ -106,8 +107,10 @@ def test_boss_retries_keep_preset_and_take_over_started_battle(monkeypatch, scen
         calls.append(config)
         task.current_count += 1
     task.run_general_battle = run_general_battle
+    task.battle_wait = lambda **kwargs: waits.append(kwargs)
     ScriptTask._run_boss_battle(task, config)
-    assert len(calls) == sum(scene in ('prepare', 'battle', 'reward') for scene in scenes)
+    assert len(calls) == sum(scene in ('prepare', 'battle') for scene in scenes)
+    assert waits == ([{'random_click_swipt_enable': False}] if 'reward' in scenes else [])
     assert all(not item.preset_enable and item.preset_group == 7 and item.preset_team == 1 for item in calls)
     assert switches == ([(True, 7, 1)] if 'gather' in scenes else [])
     assert config.preset_enable is True
